@@ -1,13 +1,8 @@
 package com.sentinelpay.common.util;
 
-/**
- * PCI-DSS compliant utility for masking sensitive PAN / Card identifiers
- * before writing to logs, Kafka alert payloads, or PostgreSQL audit tables.
- */
 public final class PciMaskingUtil {
 
         private PciMaskingUtil() {
-                // Utility class
         }
 
         public static String maskCardNumber(String cardId) {
