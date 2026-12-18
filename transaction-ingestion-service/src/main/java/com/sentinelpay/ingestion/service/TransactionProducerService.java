@@ -66,12 +66,12 @@ public class TransactionProducerService {
                 event.transactionId(),
                 event.correlationId(),
                 PciMaskingUtil.maskCardNumber(event.cardId()),
-                cause.getMessage()
+                cause.getClass().getSimpleName()
         );
         try {
             kafkaTemplate.send(transactionsDlqTopic, event.cardId(), event);
         } catch (Exception dlqEx) {
-            log.error("Failed to publish event to DLQ [{}]: {}", transactionsDlqTopic, dlqEx.getMessage());
+            log.error("Failed to publish event to DLQ [{}]: {}", transactionsDlqTopic, dlqEx.getClass().getSimpleName());
         }
     }
 }

@@ -1,5 +1,0 @@
-com\sentinelpay\ingestion\controller\TransactionController.class
-com\sentinelpay\ingestion\IngestionApplication.class
-com\sentinelpay\ingestion\exception\GlobalExceptionHandler.class
-com\sentinelpay\ingestion\service\TransactionProducerService.class
-com\sentinelpay\ingestion\service\IdempotencyService.class

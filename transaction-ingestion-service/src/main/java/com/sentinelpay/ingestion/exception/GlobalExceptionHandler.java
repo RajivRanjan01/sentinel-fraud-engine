@@ -33,7 +33,7 @@ public class GlobalExceptionHandler {
         Map<String, Object> body = Map.of(
                 "timestamp", Instant.now().toString(),
                 "error", "INGESTION_ERROR",
-                "message", ex.getMessage() != null ? ex.getMessage() : "Unexpected error"
+                "message", "Unable to ingest transaction"
         );
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
     }

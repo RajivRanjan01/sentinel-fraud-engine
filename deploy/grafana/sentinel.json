@@ -1,0 +1,1 @@
+{"title":"SentinelPay","schemaVersion":39,"panels":[{"id":1,"title":"HTTP requests per second","type":"timeseries","gridPos":{"x":0,"y":0,"w":24,"h":9},"targets":[{"refId":"A","expr":"sum by (instance,status) (rate(http_server_requests_seconds_count{job=\"sentinel\"}[1m]))"}]}]}

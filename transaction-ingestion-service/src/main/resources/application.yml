@@ -1,7 +1,11 @@
 server:
   port: 8082
+  address: 127.0.0.1
 
 spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   application:
     name: transaction-ingestion-service
   data:
@@ -33,4 +37,4 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus

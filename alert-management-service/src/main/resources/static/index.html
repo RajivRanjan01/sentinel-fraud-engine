@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>SentinelPay | Risk desk</title>
+<style>
+body{background:#0d1725;color:#e3edf7;font:16px system-ui;margin:6vw auto;width:min(94%,1100px)}
+header,article{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+header{justify-content:space-between;color:#67e5c0;letter-spacing:2px}
+h1{font-size:38px}article{padding:22px;background:#162638;margin:10px 0;border-radius:10px}
+strong{font:16px monospace}span{flex:1;font-size:14px}b{color:#ffc47a}
+button{cursor:pointer;padding:10px 16px;border:none;border-radius:6px;background:#75e2c5;color:#122332;font-weight:bold}
+button+button{background:#ffb7ad}small{color:#93acc8}
+</style>
+<header>◈ SENTINELPAY <small id="state">Connecting</small></header>
+<h1>Risk desk</h1><main>Waiting for alerts…</main>
+<script>
+const feed=document.querySelector('main'), label=document.querySelector('small'), url='/api/v1/alerts';
+function show(a){
+ if(!feed.children.length)feed.textContent='';
+ document.getElementById('case-'+a.id)?.remove();
+ const row=document.createElement('article');
+ row.id='case-'+a.id;
+ function add(tag,text){const el=document.createElement(tag);el.textContent=text;row.append(el);return el}
+ add('strong',a.masked_card_number);
+ add('span',a.triggered_rule.replaceAll('_',' '));
+ add('b',a.risk_score+'/100');
+ add('small',a.status.replaceAll('_',' '));
+ if(['PENDING_VERIFICATION','AUTO_BLOCKED'].includes(a.status)){
+  for(const [action,status] of [['Clear','CLEARED'],['Confirm Fraud','CONFIRMED_FRAUD']]){
+   add('button',action).onclick=async()=>{
+    const r=await fetch(url+'/'+encodeURIComponent(a.id)+'/decision',{method:'PATCH',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+    if(r.ok)show(await r.json());else alert('Decision failed. Refresh to check case status.');
+   }
+  }
+ }
+ feed.prepend(row);
+ if(feed.children.length>100)feed.lastChild.remove();
+}
+const stream=new EventSource(url+'/stream');
+stream.onmessage=e=>show(JSON.parse(e.data));
+stream.onopen=async()=>{label.textContent='● Live';(await (await fetch(url)).json()).reverse().forEach(show)};
+stream.onerror=()=>label.textContent='Reconnecting…';
+</script></html>
