@@ -77,7 +77,6 @@ public class TransactionController {
             );
 
             SendResult<String, Object> result = producerService.publishTransaction(normalizedEvent);
-            idempotencyService.markPublished(effectiveIdempotencyKey);
 
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .body(Map.of(

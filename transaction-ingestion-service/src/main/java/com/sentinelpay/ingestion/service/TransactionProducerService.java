@@ -40,14 +40,6 @@ public class TransactionProducerService {
                     kafkaTemplate.send(transactionsRawTopic, event.cardId(), event);
             SendResult<String, Object> result = future.get();
 
-            log.info(
-                    "Published transaction event: txnId={}, corrId={}, card={}, partition={}, offset={}",
-                    event.transactionId(),
-                    event.correlationId(),
-                    PciMaskingUtil.maskCardNumber(event.cardId()),
-                    result.getRecordMetadata().partition(),
-                    result.getRecordMetadata().offset()
-            );
             return result;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();

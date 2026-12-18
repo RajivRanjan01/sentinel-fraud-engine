@@ -72,7 +72,7 @@ docker compose ps
 Invoke-RestMethod http://127.0.0.1:8081/overview
 ~~~
 
-Wait for a registered TaskManager and Kafka startup. Submit once per fresh cluster. Check the Flink dashboard at http://127.0.0.1:8081 before resubmitting. The script creates the three topics, copies the shaded JAR and runs flink run -d -p 1.
+Wait for a registered TaskManager and Kafka startup. Submit once per fresh cluster. Check the Flink dashboard at http://127.0.0.1:8081 before resubmitting. The script creates the three topics, copies the shaded JAR and runs Flink at parallelism 3 for six Kafka partitions with heap timers and RocksDB keyed state. This version changes the keyed state layout. Start a fresh job from retained Kafka records when upgrading the demo. Do not restore a previous state snapshot.
 
 ~~~powershell
 .\submit.ps1
@@ -82,11 +82,11 @@ Invoke-RestMethod http://127.0.0.1:8081/jobs/overview
 Open two PowerShell windows in the same folder. Run one command per window and keep them open.
 
 ~~~powershell
-java -jar .\transaction-ingestion-service\target\transaction-ingestion-service-1.0.0-SNAPSHOT.jar
+java -Xmx384m -XX:ActiveProcessorCount=4 -jar .\transaction-ingestion-service\target\transaction-ingestion-service-1.0.0-SNAPSHOT.jar
 ~~~
 
 ~~~powershell
-java -jar .\alert-management-service\target\alert-management-service-1.0.0-SNAPSHOT-exec.jar
+java -Xmx256m -XX:ActiveProcessorCount=2 -jar .\alert-management-service\target\alert-management-service-1.0.0-SNAPSHOT-exec.jar
 ~~~
 
 Open http://127.0.0.1:8083 for the desk and http://127.0.0.1:8085 for Kafka UI. In your original terminal run the following. The demo sends normal traffic, retries an identical key, triggers a burst, jumps 40 degrees in one second and spends 100 after five payments of 10. It advances event time with a final payment. Allow another 10Ã¢â‚¬â€œ20 seconds for idle partitions.
@@ -140,9 +140,9 @@ Stop both Java processes with Ctrl+C. Run docker compose down to remove containe
 ## Design and operational limits
 
 - Flink manages keyed state, timers and coordinated snapshots. A plain Kafka listener would need explicit partition recovery and event ordering. The job and shared contracts target Java 17 for the container. Services target Java 21. RocksDB trades serialization and disk IO for lower heap pressure. Incremental checkpoints run every 10 seconds on a shared local volume. Use durable remote storage and explicit restore procedures for production.
-- Five seconds of bounded disorder are allowed. Transactions at or behind the watermark are dropped. During silence the final seconds remain buffered until newer data arrives. The job counts six overlapping 60-second windows aligned every 10 seconds and emits once per qualifying transaction from the fourth hit. It also compares consecutive coordinates by Haversine speed above 900 km/h and checks spend above four times the prior EMA after five samples. EMA weight is 0.2. State expires after seven days of processing-time inactivity. Use a single currency per card.
-- Velocity scores 70, travel 90 and spend 65. Amounts of 1000 or more add 15, capped at 100. Scores 60Ã¢â‚¬â€œ84 require verification and 85+ require analyst intervention. A unique transaction and rule pair absorbs duplicate deliveries. Flyway owns the schema. JDBC handles conflict inserts and row locking. PostgreSQL rejects updates, deletes and truncation of audit history. SSE is local to one service instance.
-- KRaft avoids a separate ZooKeeper deployment. One broker gives no redundancy. Redis SETNX reserves each key for 24 hours. Redis and Kafka commits are independent, so failures between them can produce retries. DLQ delivery is best effort during broker outages.
+- Five seconds of bounded disorder are allowed. Transactions at or behind the watermark are dropped. During silence the final seconds remain buffered until newer data arrives. For the six overlapping 60-second windows aligned every 10 seconds, the earliest window containing the current transaction contains the most preceding transactions. Comparing the third previous timestamp with that window start detects a fourth hit without six counters and six expiry timers per card. It also compares consecutive coordinates by Haversine speed above 900 km/h and checks spend above four times the prior EMA after five samples. EMA weight is 0.2. State expires after seven days of processing-time inactivity. Use a single currency per card.
+- Velocity scores 70, travel 90 and spend 65. Amounts of 1000 or more add 15, capped at 100. Scores 60Ã¢â‚¬â€œ84 require verification and 85+ require analyst intervention. A unique transaction and rule pair absorbs duplicate deliveries. Each Kafka poll inserts cases and their initial audit entries in one PostgreSQL statement. Only newly inserted cases generate SSE events after commit. Flyway owns the schema. JDBC handles conflict inserts and row locking. PostgreSQL rejects updates, deletes and truncation of audit history. SSE is local to one service instance.
+- KRaft avoids a separate ZooKeeper deployment. One broker gives no redundancy. Redis SETNX reserves each key for 24 hours from acquisition. A successful Kafka acknowledgement keeps that reservation without another Redis round trip. Publication failure releases it. Redis and Kafka commits are independent, so failures between them can produce retries. DLQ delivery is best effort during broker outages.
 - Use synthetic tokens ending in four digits only. Ingestion, raw Kafka, DLQ and keyed state handle the original token. Alert fields are masked. Masking alone does not establish PCI compliance. Local demo credentials, unauthenticated analyst access and returning demoCode are unsuitable for public deployment. Add identity, authorization, TLS, secret management and out-of-band OTP delivery before exposure.
 
 ## Operations
@@ -158,24 +158,42 @@ java -jar $cli 0 0 --replay-id REPLACE_WITH_INSPECTED_ID
 Use host Prometheus with deploy/prometheus/prometheus.yml. Import deploy/grafana/sentinel.json with Prometheus as the default data source. Both services expose /actuator/prometheus.
 ### Java virtual-thread load test
 
-Run against the local stack only. Arguments are target requests per second and duration in seconds. Start small and watch CPU, Kafka lag and checkpoints. Each 100-payment group mixes normal traffic, a six-payment burst, a travel pair and a six-payment sequence ending in a tenfold spend increase. The live demo creates persistent synthetic cases.
+Run against the local stack only. Arguments are target requests per second, duration in seconds and optional warmup seconds (default 0, maximum 120). Warmup uses a separate run ID and up to 400 TPS on the same client. Start small and watch CPU, Kafka lag and checkpoints. Each 100-payment group mixes normal traffic, a six-payment burst, a travel pair and a six-payment sequence ending in a tenfold spend increase. The live demo creates persistent synthetic cases.
 
-The generator caps concurrent requests at 256. It reports dropped attempts separately when full. Accepted TPS includes drain time. Percentiles include serialization and HTTP time for all attempted requests, including failures. They do not measure alert delivery. A nonzero exit indicates dropped or failed requests.
+The generator waits for one of 64 in-flight slots instead of discarding scheduled payments. Accepted TPS divides HTTP 202 responses by elapsed wall time including drain. Latency runs from each scheduled send time through response completion, including slot waits, scheduler delay, serialization and HTTP. Check both throughput and latency. Zero drops alone can hide a growing queue. They do not measure alert delivery. A nonzero exit indicates dropped or failed requests.
 
 ~~~powershell
 $load = '.\load-generator\target\load-generator-exec.jar'
 java -jar $load 20 5
-java -jar $load 1000 60
+java -Xmx256m -jar $load 1050 60 20
 ~~~
 
-**Local observations from short runs**
+### Measured performance
 
-|Target TPS|Seconds|Accepted|Accepted TPS|p50 ms|p95 ms|p99 ms|Failures|Dropped|
-|---|---|---|---|---|---|---|---|---|
-|20|5|100|20.05|25.44|289.82|490.15|0|0|
-|1000|2|256|75.97|1861.79|2731.59|2806.25|0|1744|
+The final local run accepted **63,000 of 63,000 payments at 1,047.80 TPS**. Each payment was an individual HTTP request. HTTP 202 follows Kafka acknowledgement with acks=all and a 5 ms producer linger. There were no client retries in the generator.
 
-These runs used a fresh generator JVM per run and shared the host with Docker Desktop and both services. The high-rate run saturated the generator concurrency limit. Dropped requests never reached the API. This does not establish sustained 1,000 TPS capacity. For a longer local benchmark, use the 60-second command above.
+|Run|Target TPS|Seconds|Accepted|Accepted TPS|p50 ms|p95 ms|p99 ms|Failures|Dropped|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|Original cold burst|1000|2|256|75.97|1861.79|2731.59|2806.25|0|1744|
+|Ingestion tuning, early run|1000|15|15000|851.01|3592.83|4149.93|4209.84|0|0|
+|Final warmed stack|1050|60|63000|1047.80|73.65|1378.31|1693.23|0|0|
+
+The original generator excluded discarded requests from latency. The revised generator includes scheduling delay. Durations and warmup differ, so these rows are observations rather than a controlled speedup comparison.
+
+The final run used JDK 21 on Windows with an i7-1165G7, Docker Desktop and the services sharing one laptop. The services were already warm. The generator sent 8,000 additional warmup payments over 20 seconds before measurement. The table excludes those payments. This is an average over one minute. Tail latency exceeded one second and cold starts can fall below target. Longer deployments require separate capacity tests.
+
+After the run, wait eight seconds and send one extra payment to advance the watermark in a quiet lab. Allow idle partitions to time out. The extra payment has a separate run ID.
+
+~~~powershell
+Start-Sleep 8
+java -jar $load 1 1
+Start-Sleep 12
+$run = Read-Host 'Paste the measurement UUID printed by the generator'
+$run = [guid]::Parse($run).ToString()
+docker compose exec -T postgres psql -U sentinel -d sentinel_fraud -c "select triggered_rule,count(*) from fraud_alerts where transaction_id like '$run-%' group by triggered_rule"
+~~~
+
+For measurement bf39e01f-cd80-4af0-8acd-8470d989d9d7, PostgreSQL held all 5,040 expected cases across 630 groups. The six velocity positions each appeared 630 times, along with 630 travel alerts and 630 spend spikes. Both Kafka groups showed zero lag across all six partitions after drain. Flink sorts payments sharing a millisecond by their full event timestamp before applying the rules. Filter by run ID because earlier synthetic cases remain in the database.
 
 ## End-to-end verification
 

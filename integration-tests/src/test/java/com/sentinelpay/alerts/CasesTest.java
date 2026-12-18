@@ -21,10 +21,13 @@ class CasesTest {
         var mapper=new ObjectMapper().findAndRegisterModules();
         var service=new Cases(new JdbcTemplate(ds),mapper,event->{},null);
         String mask="****-****-****-1234";
+        var batch = new java.util.ArrayList<String>();
         for(String id:new String[]{"first","retry"}) {
-            service.receive(mapper.writeValueAsString(new FraudAlertEvent(id,"tx","c",mask,mask,"a","m",
+            batch.add(mapper.writeValueAsString(new FraudAlertEvent(id,"tx","c",mask,mask,"a","m",
                 BigDecimal.TEN,"USD",RiskRuleType.VELOCITY_SPIKE,70,"burst",0,0,Instant.now(),Instant.now())));
         }
+        service.receiveBatch(batch);
+        service.receiveBatch(batch);
         assertEquals(1,service.list("PENDING_VERIFICATION","1234",0,10).size());
         service.resolve("first","CLEARED",null);
         assertThrows(org.springframework.dao.DataAccessException.class, () ->

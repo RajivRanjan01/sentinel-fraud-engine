@@ -5,5 +5,5 @@ foreach ($topic in 'transactions.raw','transactions.dlq','fraud.alerts') {
 }
 docker compose cp ./fraud-detection-flink-job/target/sentinel.jar flink-jobmanager:/tmp/sentinel.jar
 if ($LASTEXITCODE) { throw "Cannot copy job" }
-docker compose exec -T flink-jobmanager flink run -d -p 1 /tmp/sentinel.jar
+docker compose exec -T flink-jobmanager flink run -d -p 3 '-Dstate.backend.rocksdb.timer-service.factory=HEAP' /tmp/sentinel.jar
 if ($LASTEXITCODE) { throw "Submission failed" }

@@ -10,8 +10,7 @@ import java.time.Duration;
 public class IdempotencyService {
 
     private static final String KEY_PREFIX = "sentinel:idempotency:";
-    private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
-    private static final String STATUS_PUBLISHED = "PUBLISHED";
+    private static final String RESERVATION = "RESERVED";
 
     private final StringRedisTemplate redisTemplate;
     private final Duration ttl;
@@ -30,12 +29,8 @@ public class IdempotencyService {
      */
     public boolean tryAcquire(String idempotencyKey) {
         Boolean acquired = redisTemplate.opsForValue()
-                .setIfAbsent(KEY_PREFIX + idempotencyKey, STATUS_IN_PROGRESS, ttl);
+                .setIfAbsent(KEY_PREFIX + idempotencyKey, RESERVATION, ttl);
         return Boolean.TRUE.equals(acquired);
-    }
-
-    public void markPublished(String idempotencyKey) {
-        redisTemplate.opsForValue().set(KEY_PREFIX + idempotencyKey, STATUS_PUBLISHED, ttl);
     }
 
     /**

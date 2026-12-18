@@ -1,6 +1,8 @@
 server:
   port: 8082
   address: 127.0.0.1
+  tomcat:
+    max-keep-alive-requests: 10000
 
 spring:
   jackson:
@@ -21,6 +23,7 @@ spring:
       acks: all
       retries: 5
       properties:
+        linger.ms: 5
         enable.idempotence: true
         max.in.flight.requests.per.connection: 5
         spring.json.add.type.headers: false

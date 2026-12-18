@@ -10,6 +10,27 @@ import java.math.BigDecimal;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JobTest {
+    @Test void alignedWindowBoundary() {
+        var card = new Job.CardHistory();
+        card.count = 3;
+        card.third = 0;
+        assertTrue(card.isBurst(59999));
+        assertFalse(card.isBurst(60000));
+        card.third = 10000;
+        assertTrue(card.isBurst(69999));
+        card.count = 2;
+        assertFalse(card.isBurst(69999));
+    }
+
+    @Test void ordersPaymentsWithinOneMillisecond() throws Exception {
+        var later = new TransactionEvent("later","c","token1234","a","m","food",
+            BigDecimal.TEN,"USD",0,0,Instant.ofEpochSecond(1,950000));
+        var earlier = new TransactionEvent("earlier","c","token1234","a","m","food",
+            BigDecimal.ONE,"USD",0,0,Instant.ofEpochSecond(1,100));
+        var batch = Job.JSON.writeValueAsString(later) + "\n" + Job.JSON.writeValueAsString(earlier);
+        assertEquals(List.of(earlier,later),Job.ordered(batch));
+    }
+
     @Test void ordersAndScores() throws Exception {
         var env=StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

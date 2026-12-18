@@ -27,23 +27,34 @@ public class Cases {
         this.otp=otp;
     }
 
-    @Transactional
-    @KafkaListener(topics="fraud.alerts",groupId="sentinel-cases")
-    public void receive(String line) throws Exception {
-        var e=json.readValue(line,FraudAlertEvent.class);
-        if (!e.maskedCardNumber().matches("[*]{4}-[*]{4}-[*]{4}-[0-9]{4}")
-                || !e.maskedCardNumber().equals(e.cardId())) throw new IllegalArgumentException("Unsafe card");
-        int score=Math.min(100,e.triggeredRule().getBaseRiskScore()+
-            (e.amount().compareTo(BigDecimal.valueOf(1000))>=0 ? 15 : 0));
-        String status=score>=85 ? "AUTO_BLOCKED" : "PENDING_VERIFICATION";
-        int inserted=db.update("""
-            insert into fraud_alerts(id,transaction_id,triggered_rule,masked_card_number,risk_score,status,payload)
-            values(?,?,?,?,?,?,?) on conflict do nothing
-            """,e.alertId(),e.transactionId(),e.triggeredRule().name(),e.maskedCardNumber(),score,status,
-            json.writeValueAsString(e));
-        if (inserted==1) audit(e.alertId(),null,status,"ENGINE");
+    @Transactional(rollbackFor=Exception.class)
+    @KafkaListener(topics="fraud.alerts",groupId="sentinel-cases",batch="true")
+    public void receiveBatch(List<String> lines) throws Exception {
+        if (lines.isEmpty()) return;
+        var args = new ArrayList<Object>();
+        for (String line : lines) {
+            var e = json.readValue(line,FraudAlertEvent.class);
+            if (!e.maskedCardNumber().matches("[*]{4}-[*]{4}-[*]{4}-[0-9]{4}")
+                    || !e.maskedCardNumber().equals(e.cardId())) throw new IllegalArgumentException("Unsafe card");
+            int score = Math.min(100,e.triggeredRule().getBaseRiskScore() +
+                (e.amount().compareTo(BigDecimal.valueOf(1000)) >= 0 ? 15 : 0));
+            String status = score >= 85 ? "AUTO_BLOCKED" : "PENDING_VERIFICATION";
+            Collections.addAll(args,e.alertId(),e.transactionId(),e.triggeredRule().name(),
+                e.maskedCardNumber(),score,status,json.writeValueAsString(e));
+        }
+        String values = String.join(",",Collections.nCopies(lines.size(),"(?,?,?,?,?,?,?)"));
+        var inserted = db.queryForList("""
+            with cases as (
+                insert into fraud_alerts(id,transaction_id,triggered_rule,masked_card_number,risk_score,status,payload)
+                values %s on conflict do nothing returning *
+            ), history as (
+                insert into risk_case_audit(alert_id,new_status,actor)
+                select id,status,'ENGINE' from cases
+            )
+            select * from cases
+            """.formatted(values),args.toArray());
+        inserted.forEach(row -> events.publishEvent(new Change(row)));
     }
-
     private void audit(String id,String from,String to,String actor) {
         db.update("insert into risk_case_audit(alert_id,old_status,new_status,actor) values(?,?,?,?)",
             id,from,to,actor);

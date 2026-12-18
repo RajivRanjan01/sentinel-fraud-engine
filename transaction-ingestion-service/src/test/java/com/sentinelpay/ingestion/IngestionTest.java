@@ -13,7 +13,7 @@ import java.time.Duration;
 class IngestionTest {
     @Test void suppressesDuplicate() {
         var redis=mock(StringRedisTemplate.class,RETURNS_DEEP_STUBS);
-        when(redis.opsForValue().setIfAbsent("sentinel:idempotency:key","IN_PROGRESS",Duration.ofHours(24)))
+        when(redis.opsForValue().setIfAbsent("sentinel:idempotency:key","RESERVED",Duration.ofHours(24)))
             .thenReturn(true,false);
         var keys=new IdempotencyService(redis,24);
         assertTrue(keys.tryAcquire("key"));

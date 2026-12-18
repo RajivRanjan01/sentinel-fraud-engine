@@ -32,17 +32,28 @@ public final class Load {
     public static void main(String[] args) throws Exception {
         int rate = args.length > 0 ? Integer.parseInt(args[0]) : 1000;
         int seconds = args.length > 1 ? Integer.parseInt(args[1]) : 60;
-        if (args.length > 2 || rate <= 0 || seconds <= 0 || (long)rate * seconds > 10_000_000)
+        int warmup = args.length > 2 ? Integer.parseInt(args[2]) : 0;
+        if (args.length > 3 || warmup < 0 || warmup > 120 || rate <= 0 || seconds <= 0 || (long)rate * seconds > 10_000_000)
             throw new IllegalArgumentException("Expected positive TPS and seconds, up to ten million requests");
+        try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+            if (warmup > 0) {
+                System.out.println("Warmup");
+                run(client, Math.min(rate, 400), warmup);
+            }
+            System.out.println("Measurement");
+            run(client, rate, seconds);
+        }
+    }
+
+    private static void run(HttpClient client, int rate, int seconds) throws Exception {
         String run = UUID.randomUUID().toString();
         System.out.println("Run " + run);
         long[] latencies = new long[rate * seconds];
-        var slots = new Semaphore(256);
+        var slots = new Semaphore(64);
         var accepted = new AtomicInteger();
-        int dropped = 0;
+
         long start;
-        try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
-             var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             start = System.nanoTime();
             Instant base = Instant.now();
             for (int i = 0; i < latencies.length; i++) {
@@ -53,9 +64,9 @@ public final class Load {
                     LockSupport.parkNanos(remaining);
                     if (Thread.interrupted()) throw new InterruptedException();
                 }
-                if (!slots.tryAcquire()) { dropped++; continue; }
+                slots.acquire();
                 workers.execute(() -> {
-                    long sent = System.nanoTime();
+                    long scheduled = start + delay;
                     try {
                         var payment = event(run, index, base.plusNanos(delay));
                         var request = HttpRequest.newBuilder(API).timeout(Duration.ofSeconds(15))
@@ -68,7 +79,7 @@ public final class Load {
                     } catch (java.io.IOException failure) {
                         // Count transport failures with unsuccessful HTTP responses.
                     } finally {
-                        latencies[index] = System.nanoTime() - sent;
+                        latencies[index] = System.nanoTime() - scheduled;
                         slots.release();
                     }
                 });
@@ -76,11 +87,12 @@ public final class Load {
         }
         double elapsed = (System.nanoTime() - start) / 1e9;
         long[] samples = Arrays.stream(latencies).filter(t -> t > 0).sorted().toArray();
+        int dropped = latencies.length - samples.length;
         int failures = samples.length - accepted.get();
         System.out.printf(Locale.ROOT,
             "accepted=%d failures=%d dropped=%d acceptedTPS=%.2f p50=%.2fms p95=%.2fms p99=%.2fms%n",
             accepted.get(), failures, dropped, accepted.get()/elapsed,
             percentile(samples,50), percentile(samples,95), percentile(samples,99));
-        if (failures > 0 || dropped > 0) System.exit(1);
+        if (failures > 0 || dropped > 0) throw new IllegalStateException("Incomplete run");
     }
 }
