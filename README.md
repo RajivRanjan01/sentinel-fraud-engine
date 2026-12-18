@@ -41,6 +41,22 @@ sequenceDiagram
  Cases->>DB: Lock row, change status and append audit
 ~~~
 
+## Java 21 reactor
+
+Build all seven modules with JDK 21. The Spring Boot services, DLQ CLI, virtual-thread load generator and integration tests target Java 21. The event contracts and Flink job target Java 17 bytecode to run inside the Flink 1.20.5 Java 17 image. Only the browser dashboard uses JavaScript.
+
+| Module | Responsibility |
+|---|---|
+| common-events | Shared transaction and alert records, masking |
+| transaction-ingestion-service | HTTP validation, Redis reservation and Kafka publication |
+| fraud-detection-flink-job | Event-time risk rules and checkpointed keyed state |
+| alert-management-service | Case lifecycle, Flyway, OTP, SSE and analyst UI |
+| dlq-replay-cli | Inspect one Kafka offset and optionally resubmit over HTTP |
+| load-generator | Paced synthetic payments with virtual threads |
+| integration-tests | Disposable PostgreSQL 16, Redis 7 and Kafka 3.8.0 via Testcontainers |
+
+Start Docker Desktop before Maven. Testcontainers uses random host ports and removes its temporary containers. Tests cover both migrations, append-only audit enforcement, duplicate case delivery, OTP expiry and lockout, exact-offset DLQ selection and replay to a loopback HTTP fixture. The Flink MiniCluster test runs in the job module. The live smoke script separately exercises the Compose stack.
+
 ## Run on Windows
 
 Use Docker Desktop in Linux container mode, Maven 3.9 and JDK 21. Skip the clone and directory change if already in the repository root. Set JAVA_HOME to your JDK 21 installation and ensure java and mvn are on PATH. Check for conflicting local services on ports 15432, 6379, 9092, 8081, 8082, 8083 and 8085.
@@ -50,7 +66,7 @@ git clone https://github.com/RajivRanjan01/sentinel-fraud-engine.git
 Set-Location sentinel-fraud-engine
 java -version
 mvn -v
-mvn -B clean package
+mvn -B clean verify
 docker compose up -d
 docker compose ps
 Invoke-RestMethod http://127.0.0.1:8081/overview
@@ -70,7 +86,7 @@ java -jar .\transaction-ingestion-service\target\transaction-ingestion-service-1
 ~~~
 
 ~~~powershell
-java -jar .\alert-management-service\target\alert-management-service-1.0.0-SNAPSHOT.jar
+java -jar .\alert-management-service\target\alert-management-service-1.0.0-SNAPSHOT-exec.jar
 ~~~
 
 Open http://127.0.0.1:8083 for the desk and http://127.0.0.1:8085 for Kafka UI. In your original terminal run the following. The demo sends normal traffic, retries an identical key, triggers a burst, jumps 40 degrees in one second and spends 100 after five payments of 10. It advances event time with a final payment. Allow another 10Ã¢â‚¬â€œ20 seconds for idle partitions.
@@ -119,7 +135,7 @@ $blocked=Invoke-RestMethod "${api}?status=AUTO_BLOCKED&maskedCardNumber=3003"
 Invoke-RestMethod "$api/$($blocked[0].id)/decision" -Method Patch -ContentType application/json -Body '{"status":"CONFIRMED_FRAUD"}'
 ~~~
 
-Stop both Java processes with Ctrl+C. Run docker compose down to remove containers. PostgreSQL and checkpoint volumes persist. The Kafka and Redis containers are disposable. For diagnostics run docker compose logs --tail 80 and inspect Flink exceptions and checkpoints. Use mvn -B clean test for all tests or mvn -B -pl alert-management-service -am test for one module and its dependencies. No parent install is needed.
+Stop both Java processes with Ctrl+C. Run docker compose down to remove containers. PostgreSQL and checkpoint volumes persist. The Kafka and Redis containers are disposable. For diagnostics run docker compose logs --tail 80 and inspect Flink exceptions and checkpoints. Use mvn -B clean test for all tests or mvn -B -pl integration-tests -am test for container checks and its dependencies. No parent install is needed.
 
 ## Design and operational limits
 
@@ -134,23 +150,33 @@ Stop both Java processes with Ctrl+C. Run docker compose down to remove containe
 Inspect a DLQ partition and offset first. Replay only after checking the original key was the transaction ID, the original did not succeed and the timestamp is still usable. A stale replay may miss the watermark. The CLI never commits consumer offsets.
 
 ~~~powershell
-python -m pip install kafka-python
-python dlq.py 0 0
-python dlq.py 0 0 --replay-id REPLACE_WITH_INSPECTED_ID
+$cli = '.\dlq-replay-cli\target\dlq-replay-cli-exec.jar'
+java -jar $cli 0 0
+java -jar $cli 0 0 --replay-id REPLACE_WITH_INSPECTED_ID
 ~~~
 
-Use host Prometheus with deploy/prometheus/prometheus.yml. Import deploy/grafana/sentinel.json with Prometheus as the default data source. Both services expose /actuator/prometheus. With k6 installed, run the following against a local lab. Inspect dropped_iterations and http_req_failed alongside http_reqs and http_req_duration. Latency covers HTTP ingestion only.
+Use host Prometheus with deploy/prometheus/prometheus.yml. Import deploy/grafana/sentinel.json with Prometheus as the default data source. Both services expose /actuator/prometheus.
+### Java virtual-thread load test
+
+Run against the local stack only. Arguments are target requests per second and duration in seconds. Start small and watch CPU, Kafka lag and checkpoints. Each 100-payment group mixes normal traffic, a six-payment burst, a travel pair and a six-payment sequence ending in a tenfold spend increase. The live demo creates persistent synthetic cases.
+
+The generator caps concurrent requests at 256. It reports dropped attempts separately when full. Accepted TPS includes drain time. Percentiles include serialization and HTTP time for all attempted requests, including failures. They do not measure alert delivery. A nonzero exit indicates dropped or failed requests.
 
 ~~~powershell
-k6 run -e TPS=1000 -e DURATION=1m load-generator/load.js
+$load = '.\load-generator\target\load-generator-exec.jar'
+java -jar $load 20 5
+java -jar $load 1000 60
 ~~~
 
-**Benchmark placeholders only**
+**Local observations from short runs**
 
-|Target TPS|Actual TPS|p50 ms|p95 ms|p99 ms|Failures|Dropped|
-|---|---|---|---|---|---|---|
-|1000|TBD|TBD|TBD|TBD|TBD|TBD|
+|Target TPS|Seconds|Accepted|Accepted TPS|p50 ms|p95 ms|p99 ms|Failures|Dropped|
+|---|---|---|---|---|---|---|---|---|
+|20|5|100|20.05|25.44|289.82|490.15|0|0|
+|1000|2|256|75.97|1861.79|2731.59|2806.25|0|1744|
+
+These runs used a fresh generator JVM per run and shared the host with Docker Desktop and both services. The high-rate run saturated the generator concurrency limit. Dropped requests never reached the API. This does not establish sustained 1,000 TPS capacity. For a longer local benchmark, use the 60-second command above.
 
 ## End-to-end verification
 
-After startup, run `.\smoke.ps1` from the root with no concurrent load generator. It creates synthetic cases, resolves two of its own cases and checks both audit histories. The live stack is required. See [changed files](CHANGES.md) for the source inventory.
+After startup, run `.\smoke.ps1` from the root with no concurrent load generator. It creates synthetic cases, resolves two of its own cases and checks both audit histories. The live stack is required. See [release notes](CHANGES.md) for packaging changes.

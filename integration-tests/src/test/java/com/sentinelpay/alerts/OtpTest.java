@@ -1,28 +1,24 @@
 package com.sentinelpay.alerts;
 
-import java.net.ServerSocket;
+
 import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.*;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import redis.embedded.RedisServer;
+import org.testcontainers.containers.GenericContainer;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OtpTest {
-    static RedisServer server;
+    static final GenericContainer<?> server = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
     static LettuceConnectionFactory factory;
     static StringRedisTemplate redis;
     static Otp otp;
 
     @BeforeAll static void start() throws Exception {
-        int port;
-        try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
-        server = RedisServer.newRedisServer().port(port).setting("bind 127.0.0.1")
-            .setting("save \"\"").build();
         server.start();
-        factory = new LettuceConnectionFactory("127.0.0.1",port);
+        factory = new LettuceConnectionFactory(server.getHost(),server.getMappedPort(6379));
         factory.afterPropertiesSet();
         redis = new StringRedisTemplate(factory);
         otp = new Otp(redis);

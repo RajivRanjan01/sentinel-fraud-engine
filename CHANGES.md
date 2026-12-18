@@ -1,37 +1,6 @@
-# SentinelPay source inventory
+# Java 21 release notes
 
-M means modified. A means added. Generated build output is excluded.
-
-~~~text
- M alert-management-service/pom.xml
- M common-events/pom.xml
- M docker-compose.yml
- M fraud-detection-flink-job/pom.xml
- M pom.xml
- M transaction-ingestion-service/pom.xml
- M transaction-ingestion-service/src/main/java/com/sentinelpay/ingestion/exception/GlobalExceptionHandler.java
- M transaction-ingestion-service/src/main/java/com/sentinelpay/ingestion/service/TransactionProducerService.java
- M transaction-ingestion-service/src/main/resources/application.yml
- A .gitignore
- A README.md
- A alert-management-service/src/main/java/com/sentinelpay/alerts/Alerts.java
- A alert-management-service/src/main/java/com/sentinelpay/alerts/Cases.java
- A alert-management-service/src/main/java/com/sentinelpay/alerts/Otp.java
- A alert-management-service/src/main/resources/application.properties
- A alert-management-service/src/main/resources/db/migration/V1__init_fraud_alerts.sql
- A alert-management-service/src/main/resources/db/postgres/V2__protect_audit.sql
- A alert-management-service/src/main/resources/static/index.html
- A alert-management-service/src/test/java/com/sentinelpay/alerts/CasesTest.java
- A alert-management-service/src/test/java/com/sentinelpay/alerts/OtpTest.java
- A demo.ps1
- A deploy/grafana/sentinel.json
- A deploy/prometheus/prometheus.yml
- A dlq.py
- A fraud-detection-flink-job/src/main/java/com/sentinelpay/job/Job.java
- A fraud-detection-flink-job/src/test/java/com/sentinelpay/job/JobTest.java
- A load-generator/load.js
- A smoke.ps1
- A submit.ps1
- A transaction-ingestion-service/src/test/java/com/sentinelpay/ingestion/IngestionTest.java
- A CHANGES.md
-~~~
+- Added Java modules for guarded DLQ replay, virtual-thread load generation and container integration tests.
+- Replaced the old standalone utilities and moved the alert tests into integration-tests. Docker is required for the full Maven build.
+- The alert service publishes a plain library JAR for integration tests and an executable JAR ending in -exec.jar. Use the executable JAR for local startup.
+- The Flink runtime and shared contract bytecode remain compatible with Java 17. All reactor builds use JDK 21.

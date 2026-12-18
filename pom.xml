@@ -11,6 +11,9 @@
         <module>transaction-ingestion-service</module>
         <module>fraud-detection-flink-job</module>
         <module>alert-management-service</module>
+        <module>dlq-replay-cli</module>
+        <module>load-generator</module>
+        <module>integration-tests</module>
     </modules>
     <properties>
         <java.version>21</java.version>
